@@ -1,0 +1,310 @@
+{
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "id": "94b055e3",
+   "metadata": {},
+   "source": [
+    "# ESC 113 Engineering Coding Project\n",
+    "## USGS Earthquake Data Analysis\n",
+    "Study period: November 1–30, 2026 (UTC). Run all cells from top to bottom. The notebook downloads the USGS CSV and produces the required statistics and four plots."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "ce90016d",
+   "metadata": {},
+   "source": [
+    "## 1. Data source and imports\n",
+    "The USGS FDSN Event API supports CSV output and time-window queries. This notebook uses a minimum magnitude of 2.5; smaller events are excluded."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "22476ec0",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "from pathlib import Path\n",
+    "from urllib.request import urlretrieve\n",
+    "import pandas as pd\n",
+    "import matplotlib.pyplot as plt\n",
+    "\n",
+    "START_DATE = '2026-11-01'\n",
+    "END_DATE = '2026-12-01'\n",
+    "MIN_MAGNITUDE = 2.5\n",
+    "DATA_FILE = Path('usgs_earthquakes_nov_2026.csv')\n",
+    "PLOT_DIR = Path('plots')\n",
+    "PLOT_DIR.mkdir(exist_ok=True)\n",
+    "USGS_URL = (f'https://earthquake.usgs.gov/fdsnws/event/1/query?format=csv&starttime={START_DATE}'\n",
+    "            f'&endtime={END_DATE}&minmagnitude={MIN_MAGNITUDE}&orderby=time&limit=20000')\n",
+    "\n",
+    "if not DATA_FILE.exists():\n",
+    "    print('Downloading USGS earthquake CSV...')\n",
+    "    urlretrieve(USGS_URL, DATA_FILE)\n",
+    "df = pd.read_csv(DATA_FILE)\n",
+    "print('Records downloaded:', len(df))\n",
+    "df.head()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "ef7168ac",
+   "metadata": {},
+   "source": [
+    "## 2. Functions and classifications"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "a50862f8",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "def classify_magnitude(magnitude):\n",
+    "    if pd.isna(magnitude): return 'Unknown'\n",
+    "    elif magnitude < 3.0: return 'Minor (2.5-2.9)'\n",
+    "    elif magnitude < 4.0: return 'Light (3.0-3.9)'\n",
+    "    elif magnitude < 5.0: return 'Moderate (4.0-4.9)'\n",
+    "    elif magnitude < 6.0: return 'Strong (5.0-5.9)'\n",
+    "    elif magnitude < 7.0: return 'Major (6.0-6.9)'\n",
+    "    else: return 'Great (7.0+)'\n",
+    "\n",
+    "def classify_depth(depth):\n",
+    "    if pd.isna(depth): return 'Unknown'\n",
+    "    elif depth < 70: return 'Shallow'\n",
+    "    elif depth <= 300: return 'Intermediate'\n",
+    "    else: return 'Deep'\n",
+    "\n",
+    "def show_extreme_events(data):\n",
+    "    print('Largest magnitude event:')\n",
+    "    print(data.loc[data['mag'].idxmax(), ['time', 'place', 'mag', 'depth']])\n",
+    "    print('Deepest event:')\n",
+    "    print(data.loc[data['depth'].idxmax(), ['time', 'place', 'mag', 'depth']])"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "ddc0eef5",
+   "metadata": {},
+   "source": [
+    "## 3. Inspect and clean the data"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "d786b538",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "important = ['time', 'latitude', 'longitude', 'depth', 'mag', 'place', 'type']\n",
+    "print('Missing values:')\n",
+    "print(df[important].isna().sum())\n",
+    "df['time'] = pd.to_datetime(df['time'], errors='coerce', utc=True)\n",
+    "df['mag'] = pd.to_numeric(df['mag'], errors='coerce')\n",
+    "df['depth'] = pd.to_numeric(df['depth'], errors='coerce')\n",
+    "df = df.dropna(subset=['time', 'mag', 'depth']).copy()\n",
+    "print('Usable records:', len(df))\n",
+    "df.head()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "fad50330",
+   "metadata": {},
+   "source": [
+    "## 4. Summary statistics and categories"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "21daf53d",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "print('Total usable earthquakes:', len(df))\n",
+    "print('Average magnitude:', round(df['mag'].mean(), 2))\n",
+    "print('Largest magnitude:', df['mag'].max())\n",
+    "print('Smallest magnitude:', df['mag'].min())\n",
+    "print('Average depth (km):', round(df['depth'].mean(), 2))\n",
+    "print('Deepest event (km):', df['depth'].max())\n",
+    "print('Shallowest event (km):', df['depth'].min())\n",
+    "\n",
+    "df['magnitude_category'] = df['mag'].apply(classify_magnitude)\n",
+    "df['depth_category'] = df['depth'].apply(classify_depth)\n",
+    "mag_order = ['Minor (2.5-2.9)', 'Light (3.0-3.9)', 'Moderate (4.0-4.9)', 'Strong (5.0-5.9)', 'Major (6.0-6.9)', 'Great (7.0+)']\n",
+    "depth_order = ['Shallow', 'Intermediate', 'Deep']\n",
+    "mag_counts = df['magnitude_category'].value_counts().reindex(mag_order, fill_value=0)\n",
+    "depth_counts = df['depth_category'].value_counts().reindex(depth_order, fill_value=0)\n",
+    "print('\\nMagnitude counts:\\n', mag_counts)\n",
+    "print('\\nDepth counts:\\n', depth_counts)\n",
+    "for label, count in mag_counts.items():\n",
+    "    print(f'{label}: {count}')"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "4c8e79db",
+   "metadata": {},
+   "source": [
+    "## 5. Engineering filter and extreme events"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "cafe91e7",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "engineering_events = df[df['mag'] >= 5.0].copy()\n",
+    "print('Events with magnitude >= 5.0:', len(engineering_events))\n",
+    "print(engineering_events[['time', 'place', 'mag', 'depth']].sort_values('mag', ascending=False).head(10))\n",
+    "show_extreme_events(df)"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "ad6673ee",
+   "metadata": {},
+   "source": [
+    "## 6. Required plots\n",
+    "After each plot, write 2–4 sentences in a Markdown cell explaining what the actual graph shows."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "873e94f2",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "plt.figure(figsize=(8,5))\n",
+    "plt.hist(df['mag'], bins=20, edgecolor='black')\n",
+    "plt.title('Earthquake Magnitude Distribution (November 2026)')\n",
+    "plt.xlabel('Magnitude'); plt.ylabel('Number of earthquakes')\n",
+    "plt.tight_layout(); plt.savefig(PLOT_DIR/'01_magnitude_histogram.png', dpi=200); plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "45adf01c",
+   "metadata": {},
+   "source": [
+    "**Interpretation:** Describe where most magnitudes fall and whether high-magnitude events are uncommon. Use what is visible in your histogram."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "1f498c1b",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "plt.figure(figsize=(8,5))\n",
+    "plt.scatter(df['depth'], df['mag'], alpha=0.55)\n",
+    "plt.title('Earthquake Magnitude vs. Depth (November 2026)')\n",
+    "plt.xlabel('Depth (km)'); plt.ylabel('Magnitude')\n",
+    "plt.tight_layout(); plt.savefig(PLOT_DIR/'02_magnitude_vs_depth.png', dpi=200); plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "83cef936",
+   "metadata": {},
+   "source": [
+    "**Interpretation:** Explain whether the points suggest a pattern or are widely scattered. Do not assume magnitude and depth are related."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "aa25f266",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "plt.figure(figsize=(10,5))\n",
+    "mag_counts.plot(kind='bar', edgecolor='black')\n",
+    "plt.title('Earthquakes by Magnitude Category (November 2026)')\n",
+    "plt.xlabel('Magnitude category'); plt.ylabel('Number of earthquakes')\n",
+    "plt.xticks(rotation=30, ha='right'); plt.tight_layout()\n",
+    "plt.savefig(PLOT_DIR/'03_magnitude_categories.png', dpi=200); plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "8ecb2a7a",
+   "metadata": {},
+   "source": [
+    "**Interpretation:** Identify the category with the tallest bar and compare it with the other categories."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "bc464a50",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "daily_counts = df.set_index('time').resample('D').size()\n",
+    "plt.figure(figsize=(10,5))\n",
+    "daily_counts.plot(marker='o')\n",
+    "plt.title('Daily Earthquake Counts (November 2026)')\n",
+    "plt.xlabel('Date (UTC)'); plt.ylabel('Number of earthquakes')\n",
+    "plt.tight_layout(); plt.savefig(PLOT_DIR/'04_daily_counts.png', dpi=200); plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "2329e13a",
+   "metadata": {},
+   "source": [
+    "**Interpretation:** Describe how the daily counts change during the month and whether any days stand out."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "bd2f8fce",
+   "metadata": {},
+   "source": [
+    "## 7. Engineering interpretation and limitations"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "201090c4",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "print('Most common magnitude category:', mag_counts.idxmax())\n",
+    "print('Most common depth category:', depth_counts.idxmax())\n",
+    "print('Magnitude-depth correlation:', round(df['mag'].corr(df['depth']), 3))\n",
+    "print('Limitation: Events below magnitude 2.5 are excluded; USGS records may be revised.')\n",
+    "print('Magnitude and depth alone do not describe local shaking, soil conditions, building vulnerability, or damage.')"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "8e526b2b",
+   "metadata": {},
+   "source": [
+    "## 8. Report checklist\n",
+    "Use the printed values and saved plots to complete `project_report_template.docx`. Answer all seven engineering interpretation questions from the assignment. Include 2–4 sentences after every plot. Save the notebook with outputs visible."
+   ]
+  }
+ ],
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python 3",
+   "language": "python",
+   "name": "python3"
+  }
+ },
+ "nbformat": 4,
+ "nbformat_minor": 5
+}
